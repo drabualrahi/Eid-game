@@ -1,0 +1,144 @@
+// src/EidGameApp.js
+import React, { useState, useEffect } from 'react';
+import { ref, set, update, onValue } from 'firebase/database';
+import { db } from './firebase';
+
+const allQuestions = [
+  { id: 1, question: 'كم غرفة يحتوي البيت العود؟', options: ['4','5','6','8'], correct:2, points:10 },
+  { id: 2, question: 'من أكثر واحد يعصب ويصيح وهو صغير؟', options: ['علوي','فاطمة','زينب','ماجد'], correct:1, points:10 },
+  { id: 3, question: 'في أي سنة ذكرى وفاة جدنا السيد حسين الله يرحمه؟', options: ['1420','1428','1423','1430'], correct:2, points:10 },
+  { id: 4, question: 'في أي سنة تقاعد الوالد من عمله؟', options: ['1430','1433','1429','1435'], correct:1, points:10 },
+  { id: 5, question: 'ما هي الأكلة الرمضانية التي يحبها كل الناس في البيت؟', options: ['هريسة','ثريد','خبيصة','محاشي'], correct:2, points:10 }
+];
+
+export const EidGameApp = () => {
+  const [view,setView]=useState('login');
+  const [adminPassword,setAdminPassword]=useState('');
+  const [gameCode,setGameCode]=useState('');
+  const [playerName,setPlayerName]=useState('');
+  const [currentGameId,setCurrentGameId]=useState(null);
+  const [currentGame,setCurrentGame]=useState(null);
+  const [selectedAnswer,setSelectedAnswer]=useState(null);
+
+  const handleAdminLogin = e => {
+    e.preventDefault();
+    if(adminPassword==='ير'){
+      setView('admin');
+      setAdminPassword('');
+    }else alert('كلمة السر خطأ');
+  }
+
+  const generateGameCode=()=>Math.random().toString(36).substring(2,8).toUpperCase();
+
+  const createGame=()=>{
+    const code=generateGameCode();
+    const gameRef=ref(db,'games/'+code);
+    set(gameRef,{status:'waiting',currentQuestion:0,players:{},questions:allQuestions});
+    setCurrentGameId(code);
+    alert(`تم إنشاء اللعبة! الكود: ${code}`);
+  }
+
+  const joinGame=()=>{
+    if(!playerName || !gameCode) return alert('اكتب اسمك والكود!');
+    const playerRef=ref(db,`games/${gameCode}/players/${playerName}`);
+    set(playerRef,{score:0,answer:null});
+    setCurrentGameId(gameCode);
+    setView('player-game');
+  }
+
+  useEffect(()=>{
+    if(!currentGameId) return;
+    const gameRef=ref(db,'games/'+currentGameId);
+    const unsub=onValue(gameRef,snap=>{
+      setCurrentGame(snap.val());
+      setSelectedAnswer(null);
+    });
+    return ()=>unsub();
+  },[currentGameId]);
+
+  const submitAnswer=(i)=>{
+    const playerRef=ref(db,`games/${currentGameId}/players/${playerName}`);
+    update(playerRef,{answer:i});
+    setSelectedAnswer(i);
+  }
+
+  const nextQuestion=()=>{
+    if(!currentGame) return;
+    const updatedPlayers={...currentGame.players};
+    const q=currentGame.questions[currentGame.currentQuestion];
+    Object.keys(updatedPlayers).forEach(p=>{
+      if(updatedPlayers[p].answer===q.correct) updatedPlayers[p].score+=q.points;
+      updatedPlayers[p].answer=null;
+    });
+    const gameRef=ref(db,'games/'+currentGameId);
+    update(gameRef,{currentQuestion:currentGame.currentQuestion+1,players:updatedPlayers});
+  }
+
+  if(view==='login') return (
+    <div style={{textAlign:'center',marginTop:'5rem'}}>
+      <h1>🎉 مسابقة عيد البيت العود</h1>
+      <button onClick={()=>setView('admin-login')}>دخول المسؤول</button>
+      <button onClick={()=>setView('player-login')}>دخول لاعب</button>
+    </div>
+  );
+
+  if(view==='admin-login') return (
+    <div style={{textAlign:'center',marginTop:'5rem'}}>
+      <h2>دخول المسؤول</h2>
+      <form onSubmit={handleAdminLogin}>
+        <input type="password" placeholder="كلمة السر" value={adminPassword} onChange={e=>setAdminPassword(e.target.value)}/>
+        <button type="submit">دخول</button>
+      </form>
+    </div>
+  );
+
+  if(view==='admin') return (
+    <div style={{textAlign:'center',marginTop:'2rem'}}>
+      <h2>لوحة المسؤول</h2>
+      <button onClick={createGame}>إنشاء لعبة جديدة</button>
+      {currentGame && (
+        <div>
+          <h3>كود اللعبة: {currentGameId}</h3>
+          <h4>السؤال الحالي: {currentGame.questions[currentGame.currentQuestion]?.question}</h4>
+          <button onClick={nextQuestion}>السؤال التالي</button>
+          <h4>اللاعبين:</h4>
+          <ul>
+            {Object.keys(currentGame.players || {}).map(p=>(
+              <li key={p}>{p} - نقاط: {currentGame.players[p].score}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+
+  if(view==='player-login') return (
+    <div style={{textAlign:'center',marginTop:'5rem'}}>
+      <h2>انضم إلى اللعبة</h2>
+      <input placeholder="اسمك" value={playerName} onChange={e=>setPlayerName(e.target.value)}/>
+      <input placeholder="كود اللعبة" value={gameCode} onChange={e=>setGameCode(e.target.value)}/>
+      <button onClick={joinGame}>انضم</button>
+    </div>
+  );
+
+  if(view==='player-game' && currentGame){
+    const q=currentGame.questions[currentGame.currentQuestion];
+    if(!q) return <h2>انتهت اللعبة!</h2>;
+    return (
+      <div style={{textAlign:'center',marginTop:'2rem'}}>
+        <h3>السؤال: {q.question}</h3>
+        <ul style={{listStyle:'none',padding:0}}>
+          {q.options.map((opt,i)=>(
+            <li key={i} style={{margin:'0.5rem'}}>
+              <button disabled={selectedAnswer!==null} onClick={()=>submitAnswer(i)} style={{padding:'0.5rem 1rem'}}>{opt}</button>
+            </li>
+          ))}
+        </ul>
+        {selectedAnswer!==null && <p>تم إرسال إجابتك!</p>}
+        <h4>نقاطك: {currentGame.players[playerName]?.score || 0}</h4>
+      </div>
+    )
+  }
+
+  return <div>Loading...</div>
+}
